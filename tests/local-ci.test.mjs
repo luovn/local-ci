@@ -1,0 +1,229 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { describe, it, before, after } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const LOCAL_CI_BIN = path.resolve(__dirname, '..', 'bin', 'local-ci.mjs');
+
+function runCli(args) {
+  return spawnSync('node', [LOCAL_CI_BIN, ...args], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 30000,
+  });
+}
+
+function git(cwd, args) {
+  const r = spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    windowsHide: true,
+    env: { ...process.env, LC_ALL: 'C', LANG: 'C' },
+  });
+  if (r.status !== 0) {
+    throw new Error(`git ${args.join(' ')} failed: ${r.stderr}`);
+  }
+  return r.stdout.trim();
+}
+
+function createTempGitProject(baseDir, name) {
+  const dir = path.join(baseDir, name);
+  fs.mkdirSync(dir, { recursive: true });
+  git(dir, ['init', '-b', 'main']);
+  git(dir, ['config', 'user.name', 'CI Test']);
+  git(dir, ['config', 'user.email', 'ci@test.local']);
+  fs.writeFileSync(path.join(dir, 'README.md'), `# ${name}\n`, 'utf8');
+  git(dir, ['add', '.']);
+  git(dir, ['commit', '-m', 'init']);
+  return dir;
+}
+
+describe('local-ci CLI P0 MVP', () => {
+  let sandboxRoot;
+  let outRoot;
+
+  before(() => {
+    sandboxRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'local-ci-test-'));
+    outRoot = path.join(sandboxRoot, '_out');
+    fs.mkdirSync(outRoot, { recursive: true });
+  });
+
+  after(() => {
+    fs.rmSync(sandboxRoot, { recursive: true, force: true });
+  });
+
+  it('PASS: executes manifest checks cleanly and writes summary.json', () => {
+    const proj = createTempGitProject(sandboxRoot, 'proj-pass');
+    fs.writeFileSync(
+      path.join(proj, '.local-ci.json'),
+      JSON.stringify({
+        version: 1,
+        readOnly: true,
+        checks: [
+          {
+            name: 'smoke-test',
+            command: 'node -e "console.log(\'# tests 2\\n# pass 2\')"',
+            required: true,
+          },
+        ],
+      }),
+      'utf8'
+    );
+    git(proj, ['add', '.']);
+    git(proj, ['commit', '-m', 'add manifest']);
+
+    const res = runCli(['run', proj, '--out', outRoot, '--json']);
+    assert.equal(res.status, 0, res.stderr);
+    const summary = JSON.parse(res.stdout);
+    assert.equal(summary.status, 'PASS');
+    assert.equal(summary.source, 'manifest');
+    assert.equal(summary.environment.readOnlyEnforced, true);
+    assert.equal(summary.environment.readOnlyViolation, false);
+    assert.equal(fs.existsSync(summary.artifacts.summaryPath), true);
+    assert.equal(fs.existsSync(path.join(summary.artifacts.runDir, summary.checks[0].logFile)), true);
+  });
+
+  it('FAIL: enforces read-only guard when a test mutates the target git workspace', () => {
+    const proj = createTempGitProject(sandboxRoot, 'proj-readonly');
+    const res = runCli([
+      'run',
+      proj,
+      '--out',
+      outRoot,
+      '--cmd',
+      'dirty-step::node -e "require(\'node:fs\').writeFileSync(\'leaked.txt\', \'oops\')"',
+      '--json',
+    ]);
+    assert.equal(res.status, 1);
+    const summary = JSON.parse(res.stdout);
+    assert.equal(summary.status, 'FAIL');
+    assert.equal(summary.environment.readOnlyViolation, true);
+    assert.ok(summary.environment.sideEffectFiles.some((line) => line.includes('leaked.txt')));
+
+    // Clean leaked file and verify --allow-dirty-side-effects permits intentional write
+    fs.rmSync(path.join(proj, 'leaked.txt'), { force: true });
+    const allowRes = runCli([
+      'run',
+      proj,
+      '--out',
+      outRoot,
+      '--allow-dirty-side-effects',
+      '--cmd',
+      'write-ok::node -e "require(\'node:fs\').writeFileSync(\'allowed.txt\', \'ok\')"',
+      '--json',
+    ]);
+    assert.equal(allowRes.status, 0, allowRes.stderr);
+    const allowSummary = JSON.parse(allowRes.stdout);
+    assert.equal(allowSummary.status, 'PASS');
+    assert.equal(allowSummary.environment.readOnlyEnforced, false);
+  });
+
+  it('PARTIAL: blocks greenwashing when a test runner reports 0 tests executed', () => {
+    const proj = createTempGitProject(sandboxRoot, 'proj-zero-tests');
+    const res = runCli([
+      'run',
+      proj,
+      '--out',
+      outRoot,
+      '--cmd',
+      'unit-test::node -e "console.log(\'# tests 0\')"',
+      '--json',
+    ]);
+    assert.equal(res.status, 2);
+    const summary = JSON.parse(res.stdout);
+    assert.equal(summary.status, 'PARTIAL');
+    assert.equal(summary.checks[0].zeroTestsDetected, true);
+    assert.ok(summary.limitations.some((l) => l.includes('0 个用例')));
+  });
+
+  it('PARTIAL: reports PARTIAL when auto-detect finds only build/typecheck without automated tests', () => {
+    const proj = createTempGitProject(sandboxRoot, 'proj-build-only');
+    fs.writeFileSync(
+      path.join(proj, 'package.json'),
+      JSON.stringify({
+        name: 'build-only',
+        scripts: {
+          typecheck: 'node -e "console.log(\'types ok\')"',
+        },
+      }),
+      'utf8'
+    );
+    git(proj, ['add', '.']);
+    git(proj, ['commit', '-m', 'add pkg']);
+
+    const pre = runCli(['precheck', proj, '--json']);
+    assert.equal(pre.status, 0);
+    const plan = JSON.parse(pre.stdout);
+    assert.equal(plan.source, 'auto-detect');
+    assert.equal(plan.checks[0].name, 'typecheck');
+    assert.ok(plan.limitations.length > 0);
+
+    const runRes = runCli(['run', proj, '--out', outRoot, '--json']);
+    assert.equal(runRes.status, 2);
+    const summary = JSON.parse(runRes.stdout);
+    assert.equal(summary.status, 'PARTIAL');
+  });
+
+  it('FAIL: fails with exitCode 1 when required check fails or times out', () => {
+    const proj = createTempGitProject(sandboxRoot, 'proj-fail');
+    const failRes = runCli([
+      'run',
+      proj,
+      '--out',
+      outRoot,
+      '--cmd',
+      'broken::node -e "process.exit(3)"',
+      '--json',
+    ]);
+    assert.equal(failRes.status, 1);
+    const failSummary = JSON.parse(failRes.stdout);
+    assert.equal(failSummary.status, 'FAIL');
+    assert.equal(failSummary.checks[0].exitCode, 3);
+
+    const timeoutRes = runCli([
+      'run',
+      proj,
+      '--out',
+      outRoot,
+      '--timeout',
+      '1',
+      '--cmd',
+      'slow::node -e "setTimeout(() => {}, 5000)"',
+      '--json',
+    ]);
+    assert.equal(timeoutRes.status, 1);
+    const timeoutSummary = JSON.parse(timeoutRes.stdout);
+    assert.equal(timeoutSummary.status, 'FAIL');
+    assert.equal(timeoutSummary.checks[0].timedOut, true);
+  });
+
+  it('AUTO-DETECT: uses dotnet run for Exe test projects without TestSDK', () => {
+    const proj = createTempGitProject(sandboxRoot, 'proj-dotnet-exe-test');
+    const testProjDir = path.join(proj, 'host', 'Sample.Tests');
+    fs.mkdirSync(testProjDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(testProjDir, 'Sample.Tests.csproj'),
+      '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>\n',
+      'utf8'
+    );
+
+    const pre = runCli(['precheck', proj, '--json']);
+    assert.equal(pre.status, 0, pre.stderr);
+    const plan = JSON.parse(pre.stdout);
+    assert.equal(plan.checks.length, 1);
+    assert.ok(plan.checks[0].command.startsWith('dotnet run --project '), `expected dotnet run, got: ${plan.checks[0].command}`);
+  });
+
+  it('FAIL: rejects invalid subcommands and missing target directories', () => {
+    const badCmd = runCli(['unknown-cmd', sandboxRoot]);
+    assert.equal(badCmd.status, 1);
+
+    const missingDir = runCli(['precheck', path.join(sandboxRoot, 'does-not-exist')]);
+    assert.equal(missingDir.status, 1);
+  });
+});

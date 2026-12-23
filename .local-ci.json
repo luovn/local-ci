@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "readOnly": true,
+  "checks": [
+    {
+      "name": "unit-and-e2e-tests",
+      "command": "node --test tests/local-ci.test.mjs",
+      "required": true,
+      "timeoutSec": 60,
+      "allowZeroTests": false
+    }
+  ],
+  "limitations": []
+}
