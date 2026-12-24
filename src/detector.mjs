@@ -25,6 +25,43 @@ export function runGitSafe(cwd, args, timeoutMs = 15000) {
   };
 }
 
+const MAX_HASH_BYTES = 5 * 1024 * 1024;
+
+function fingerprintUntrackedFiles(targetDir, statusLines) {
+  const fingerprints = {};
+  for (const line of statusLines) {
+    if (!line.startsWith('?? ')) continue;
+    let relPath = line.slice(3);
+    if (relPath.startsWith('"') && relPath.endsWith('"')) {
+      relPath = relPath.slice(1, -1);
+    }
+    const fullPath = path.resolve(targetDir, relPath);
+    try {
+      const stat = fs.lstatSync(fullPath);
+      if (stat.isSymbolicLink()) {
+        fingerprints[relPath] = `symlink:${fs.readlinkSync(fullPath)}`;
+      } else if (stat.isFile()) {
+        if (stat.size <= MAX_HASH_BYTES) {
+          const contentHash = crypto.createHash('sha256').update(fs.readFileSync(fullPath)).digest('hex');
+          fingerprints[relPath] = `file:${stat.size}:${contentHash}`;
+        } else {
+          fingerprints[relPath] = `large:${stat.size}:${Math.trunc(stat.mtimeMs)}`;
+        }
+      } else {
+        fingerprints[relPath] = `other:${stat.size}:${Math.trunc(stat.mtimeMs)}`;
+      }
+    } catch {
+      fingerprints[relPath] = 'unreadable';
+    }
+  }
+  const sortedKeys = Object.keys(fingerprints).sort();
+  const digest = crypto
+    .createHash('sha256')
+    .update(sortedKeys.map((k) => `${k}=${fingerprints[k]}`).join('\n'), 'utf8')
+    .digest('hex');
+  return { untrackedFingerprints: fingerprints, untrackedHash: digest };
+}
+
 export function captureGitSnapshot(targetDir) {
   const isGitRepo = fs.existsSync(path.join(targetDir, '.git'));
   if (!isGitRepo) {
@@ -35,6 +72,8 @@ export function captureGitSnapshot(targetDir) {
       statusLines: [],
       dirtyCount: 0,
       diffHash: '',
+      untrackedHash: '',
+      untrackedFingerprints: {},
     };
   }
 
@@ -44,7 +83,7 @@ export function captureGitSnapshot(targetDir) {
   const branchRes = runGitSafe(targetDir, ['symbolic-ref', '--short', 'HEAD']);
   const branch = branchRes.ok ? branchRes.stdout.trim() : headSha ? 'HEAD (detached)' : '(unborn)';
 
-  const statusRes = runGitSafe(targetDir, ['status', '--porcelain', '--untracked-files=all']);
+  const statusRes = runGitSafe(targetDir, ['-c', 'core.quotepath=false', 'status', '--porcelain', '--untracked-files=all']);
   const statusLines = statusRes.ok ? statusRes.stdout.split(/\r?\n/).filter(Boolean) : [];
 
   let diffHash = '';
@@ -55,6 +94,8 @@ export function captureGitSnapshot(targetDir) {
     }
   }
 
+  const { untrackedFingerprints, untrackedHash } = fingerprintUntrackedFiles(targetDir, statusLines);
+
   return {
     isGitRepo: true,
     branch,
@@ -62,6 +103,8 @@ export function captureGitSnapshot(targetDir) {
     statusLines,
     dirtyCount: statusLines.length,
     diffHash,
+    untrackedHash,
+    untrackedFingerprints,
   };
 }
 

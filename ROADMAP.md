@@ -13,7 +13,6 @@ P0（MVP 最小可用闭环）已落地并通过全部单元测试、自举验�
 ## 待办
 
 - 按需扩展跨环境执行器（如 WSL2 / Docker 隔离跑 Linux 用例并汇总多平台 `summary.json`）。
-- 评估配置独立 Git 远端备份仓库。
 
 ## 阻塞与待确认
 
@@ -21,12 +20,14 @@ P0（MVP 最小可用闭环）已落地并通过全部单元测试、自举验�
 
 ## 最近完成
 
+- 2026-12-24 10:10：增强只读守卫指纹 -- 在 `detector.mjs` 与 `runner.mjs` 中为未跟踪文件（含 0 提交 unborn 仓库）补充路径 + 体积 + SHA-256 内容指纹比对（`~?? <file>`），堵死测试原地覆写已有未跟踪文件漏报盲区，并新增专项回归用例；同步收口已关联 GitHub 远端待办。
 - 2026-12-23 18:23：结合 `login-keeper` 实测升级 `.NET` 探测与执行隔离 -- 子进程默认注入 `DOTNET_CLI_TELEMETRY_OPTOUT=1` / `DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1` / `DOTNET_NOLOGO=1`；自动识别零 NuGet 的 `<OutputType>Exe</OutputType>` 测试工程改用 `dotnet run --project`（已有 `obj/project.assets.json` 时自动附加 `--no-restore`）；强化 `dotnet test` 静默空输出防洗绿并补齐回归用例。
 - 2026-12-23 18:16：完成 `local-ci` P0 MVP 核心实现与测试套件（`bin/local-ci.mjs`、`bin/local-ci.cmd`、`src/cli.mjs`、`src/detector.mjs`、`src/runner.mjs`、`src/reporter.mjs`、`tests/local-ci.test.mjs`、`.local-ci.json`），支持多栈预检、Windows 进程树超时清理（`taskkill /T /F`）、执行前后 `git status` + `diffHash` 只读守卫、0 用例防洗绿与 `summary.json` 三态回单。
 - 2026-12-23 18:10：按 `project-init.md` 规范初始化 `local-ci` 项目骨架（`git init -b main`、`.gitignore`、`AGENTS.md`、`README.md`、`ROADMAP.md`、`docs/architecture.md`）。
 
 ## 最近验证
 
+- 2026-12-24 10:09：`node --test tests/local-ci.test.mjs` 8/8 通过（新增 unborn 仓库未跟踪文件原地覆写拦截用例，确认 `readOnlyViolation=true` 且精确标记 `~?? wip.txt`）。
 - 2026-12-23 18:22：零配置全自动验收 `login-keeper`（`local-ci.cmd run D:\TeamProject\login-keeper`）返回 `PASS`（退出码 `0`，只读守卫通过、零新增污染）：`node --test tests\mvp.test.mjs` 6/6 通过（466ms）、`dotnet run --no-restore --project host\SessionKeeper.Host.Tests\SessionKeeper.Host.Tests.csproj` 11/11 通过（1571ms）；`local-ci` 自身 `node --test tests/local-ci.test.mjs` 7/7 通过。限制：仅证明当前 Windows 本机离线环境，未验证真实浏览器扩展加载与 `HKCU` 注册表写入。
 - 2026-12-23 18:15：全量自测、自举与跨项目预检验收通过：
   - `node --test tests/local-ci.test.mjs` 6/6 通过（覆盖 `PASS`、必选失败、超时进程树清理零 `EPERM`、只读守卫违规拦截与 `--allow-dirty-side-effects` 放行、0 用例防洗绿 `PARTIAL`、仅构建自动探测 `PARTIAL`、非法子命令/缺失目录报错）。

@@ -202,6 +202,31 @@ describe('local-ci CLI P0 MVP', () => {
     assert.equal(timeoutSummary.checks[0].timedOut, true);
   });
 
+  it('FAIL: detects in-place overwrite of pre-existing untracked file in an unborn repo', () => {
+    const dir = path.join(sandboxRoot, 'proj-unborn-untracked');
+    fs.mkdirSync(dir, { recursive: true });
+    git(dir, ['init', '-b', 'main']);
+    fs.writeFileSync(path.join(dir, 'wip.txt'), 'original content\n', 'utf8');
+
+    const res = runCli([
+      'run',
+      dir,
+      '--out',
+      outRoot,
+      '--cmd',
+      'overwrite-untracked::node -e "require(\'node:fs\').writeFileSync(\'wip.txt\', \'mutated content\\n\')"',
+      '--json',
+    ]);
+    assert.equal(res.status, 1, res.stderr);
+    const summary = JSON.parse(res.stdout);
+    assert.equal(summary.status, 'FAIL');
+    assert.equal(summary.environment.readOnlyViolation, true);
+    assert.ok(
+      summary.environment.sideEffectFiles.some((line) => line.includes('~?? wip.txt')),
+      `expected ~?? wip.txt in sideEffectFiles, got: ${JSON.stringify(summary.environment.sideEffectFiles)}`
+    );
+  });
+
   it('AUTO-DETECT: uses dotnet run for Exe test projects without TestSDK', () => {
     const proj = createTempGitProject(sandboxRoot, 'proj-dotnet-exe-test');
     const testProjDir = path.join(proj, 'host', 'Sample.Tests');

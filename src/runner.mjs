@@ -65,7 +65,7 @@ export function detectZeroTestsOutput(check, combinedLog) {
 
 function diffGitSnapshots(before, after) {
   if (!before.isGitRepo || !after.isGitRepo) {
-    return { violated: false, sideEffectFiles: [], headChanged: false, diffChanged: false };
+    return { violated: false, sideEffectFiles: [], headChanged: false, diffChanged: false, untrackedChanged: false };
   }
 
   const headChanged = before.headSha !== after.headSha;
@@ -80,14 +80,27 @@ function diffGitSnapshots(before, after) {
     if (!afterSet.has(line)) changedLines.push(`-${line}`);
   }
 
+  // Detect in-place content mutation of pre-existing untracked files (including unborn repos)
+  const beforeFp = before.untrackedFingerprints || {};
+  const afterFp = after.untrackedFingerprints || {};
+  let untrackedModified = false;
+  for (const [relPath, fpAfter] of Object.entries(afterFp)) {
+    if (Object.prototype.hasOwnProperty.call(beforeFp, relPath) && beforeFp[relPath] !== fpAfter) {
+      untrackedModified = true;
+      changedLines.push(`~?? ${relPath}`);
+    }
+  }
+
   const diffChanged = before.diffHash !== after.diffHash;
-  const violated = headChanged || changedLines.length > 0 || diffChanged;
+  const untrackedChanged = untrackedModified || (before.untrackedHash || '') !== (after.untrackedHash || '');
+  const violated = headChanged || changedLines.length > 0 || diffChanged || untrackedChanged;
 
   return {
     violated,
     sideEffectFiles: changedLines,
     headChanged,
     diffChanged,
+    untrackedChanged,
   };
 }
 
