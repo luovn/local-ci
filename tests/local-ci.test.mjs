@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { describe, it, before, after } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { resolveRunDir } from '../src/runner.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -242,6 +243,46 @@ describe('local-ci CLI P0 MVP', () => {
     const plan = JSON.parse(pre.stdout);
     assert.equal(plan.checks.length, 1);
     assert.ok(plan.checks[0].command.startsWith('dotnet run --project '), `expected dotnet run, got: ${plan.checks[0].command}`);
+  });
+
+  it('WORKSPACE-TEMP: reads workspaceTempDir from projects.json and falls back safely on missing/malformed config', () => {
+    const wsRoot = path.join(sandboxRoot, 'ws-configured');
+    fs.mkdirSync(path.join(wsRoot, '.project'), { recursive: true });
+    fs.writeFileSync(
+      path.join(wsRoot, '.project', 'projects.json'),
+      JSON.stringify({
+        schemaVersion: 2,
+        workspace: { workspaceTempDir: '.tmp/workspaces/custom-ws' },
+      }),
+      'utf8'
+    );
+    const proj = createTempGitProject(wsRoot, 'demo-app');
+
+    const res = runCli([
+      'run',
+      proj,
+      '--cmd',
+      'smoke-test::node -e "console.log(\'# tests 1\\n# pass 1\')"',
+      '--json',
+    ]);
+    assert.equal(res.status, 0, res.stderr);
+    const summary = JSON.parse(res.stdout);
+    assert.equal(summary.status, 'PASS');
+    const expectedCiRoot = path.join(wsRoot, '.tmp', 'workspaces', 'custom-ws', 'ci');
+    assert.equal(path.dirname(summary.artifacts.runDir), expectedCiRoot);
+    assert.equal(fs.existsSync(summary.artifacts.summaryPath), true);
+
+    const wsMissing = path.join(sandboxRoot, 'ws-missing-field');
+    fs.mkdirSync(path.join(wsMissing, '.project'), { recursive: true });
+    fs.writeFileSync(path.join(wsMissing, '.project', 'projects.json'), JSON.stringify({ schemaVersion: 2 }), 'utf8');
+    const missingDir = resolveRunDir(path.join(wsMissing, 'app-a'), 'app-a');
+    assert.equal(path.dirname(missingDir), path.join(wsMissing, '.tmp', 'workspaces', 'projects', 'ci'));
+
+    const wsMalformed = path.join(sandboxRoot, 'ws-malformed');
+    fs.mkdirSync(path.join(wsMalformed, '.project'), { recursive: true });
+    fs.writeFileSync(path.join(wsMalformed, '.project', 'projects.json'), '{not-valid-json', 'utf8');
+    const malformedDir = resolveRunDir(path.join(wsMalformed, 'app-b'), 'app-b');
+    assert.equal(path.dirname(malformedDir), path.join(wsMalformed, '.tmp', 'workspaces', 'projects', 'ci'));
   });
 
   it('FAIL: rejects invalid subcommands and missing target directories', () => {

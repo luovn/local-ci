@@ -16,16 +16,32 @@ export function formatTimestampForPath(date = new Date()) {
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
 }
 
+function readWorkspaceTempDir(parentDir, wsConfigPath) {
+  const fallback = path.join(parentDir, '.tmp', 'workspaces', 'projects');
+  try {
+    const raw = fs.readFileSync(wsConfigPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    const configured = parsed?.workspace?.workspaceTempDir;
+    if (typeof configured === 'string' && configured.trim()) {
+      return path.resolve(parentDir, configured.trim());
+    }
+  } catch {
+    // Fallback to standard workspace temp dir when config is malformed
+  }
+  return fallback;
+}
+
 export function resolveRunDir(targetDir, projectId, outOverride = null) {
   const stamp = formatTimestampForPath();
   if (outOverride) {
     return path.resolve(outOverride, `${projectId}-${stamp}`);
   }
 
-  const parentDir = path.dirname(targetDir);
+  const parentDir = path.dirname(path.resolve(targetDir));
   const wsConfig = path.join(parentDir, '.project', 'projects.json');
   if (fs.existsSync(wsConfig)) {
-    return path.join(parentDir, '.tmp', 'workspaces', 'team-project', 'ci', `${projectId}-${stamp}`);
+    const wsTempDir = readWorkspaceTempDir(parentDir, wsConfig);
+    return path.join(wsTempDir, 'ci', `${projectId}-${stamp}`);
   }
 
   return path.join(os.tmpdir(), 'local-ci', `${projectId}-${stamp}`);

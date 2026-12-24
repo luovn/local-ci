@@ -14,26 +14,26 @@
 
 ```powershell
 # 预检目标项目（只读探测技术栈与待执行步骤）
-node D:\TeamProject\local-ci\bin\local-ci.mjs precheck D:\TeamProject\local-ci
+node D:\Projects\local-ci\bin\local-ci.mjs precheck D:\Projects\local-ci
 
 # 执行验收并输出 summary.json 与三态回单
-node D:\TeamProject\local-ci\bin\local-ci.mjs run D:\TeamProject\local-ci
+node D:\Projects\local-ci\bin\local-ci.mjs run D:\Projects\local-ci
 
 # 也可在 Windows 终端直接使用包装脚本
-D:\TeamProject\local-ci\bin\local-ci.cmd run D:\TeamProject\local-ci
+D:\Projects\local-ci\bin\local-ci.cmd run D:\Projects\local-ci
 ```
 
 ## 使用说明
 
 ```powershell
 # 1. 对任意项目显式指定定向验证命令（支持重复传多个 --cmd）
-node bin/local-ci.mjs run D:\TeamProject\ppt-demo --cmd "typecheck::pnpm typecheck"
+node bin/local-ci.mjs run D:\Projects\ppt-demo --cmd "typecheck::pnpm typecheck"
 
 # 2. 自定义输出目录与单步超时（秒）
-node bin/local-ci.mjs run D:\TeamProject\login-keeper --out D:\TeamProject\.tmp\ci-out --timeout 180
+node bin/local-ci.mjs run D:\Projects\login-keeper --out D:\Projects\.tmp\ci-out --timeout 180
 
 # 3. 输出机器可读 JSON（stdout 仅输出 summary.json 内容）
-node bin/local-ci.mjs run D:\TeamProject\local-ci --json
+node bin/local-ci.mjs run D:\Projects\local-ci --json
 ```
 
 ### 退出码约定

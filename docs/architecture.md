@@ -33,7 +33,7 @@ bin/local-ci.mjs  --->  src/cli.mjs       参数解析、子命令路由与退�
 {
   "schemaVersion": 1,
   "projectId": "local-ci",
-  "targetDir": "D:\\TeamProject\\local-ci",
+  "targetDir": "D:\\Projects\\local-ci",
   "source": "manifest | cli | auto-detect",
   "timestamp": "2026-12-23T18:15:00+08:00",
   "status": "PASS",

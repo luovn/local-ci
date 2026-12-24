@@ -40,8 +40,8 @@ local-ci/
 预检与运行示例：
 
 ```powershell
-node bin/local-ci.mjs precheck D:\TeamProject\local-ci
-node bin/local-ci.mjs run D:\TeamProject\local-ci
+node bin/local-ci.mjs precheck D:\Projects\local-ci
+node bin/local-ci.mjs run D:\Projects\local-ci
 ```
 
 日常局部与全量测试：
